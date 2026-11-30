@@ -315,7 +315,10 @@ mod tests {
     #[test]
     fn builds_arguments() {
         let s = |v: Vec<OsString>| v.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
-        assert_eq!(s(args(Tool::Chdman, "psx", Path::new("/r/psx/G.cue"), Path::new("/r/psx/.G.part.chd"))), "createcd -i /r/psx/G.cue -o /r/psx/.G.part.chd -f");
+        assert_eq!(
+            s(args(Tool::Chdman, "psx", Path::new("/r/psx/G.cue"), Path::new("/r/psx/.G.part.chd"))),
+            "createcd -i /r/psx/G.cue -o /r/psx/.G.part.chd -f"
+        );
         assert_eq!(s(args(Tool::Chdman, "ps2", Path::new("/r/ps2/G.iso"), Path::new("o"))), "createdvd -i /r/ps2/G.iso -o o -f");
         assert_eq!(s(args(Tool::Chdman, "psp", Path::new("/t/G.iso"), Path::new("o"))), "createdvd -hs 2048 -i /t/G.iso -o o -f");
         assert_eq!(s(args(Tool::Chdman, "ps2", Path::new("/r/ps2/G.cue"), Path::new("o"))), "createcd -i /r/ps2/G.cue -o o -f");

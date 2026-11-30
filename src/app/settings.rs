@@ -20,9 +20,90 @@ pub enum Field {
     DownloadsDir,
     Browser,
     Poll,
+    /// One of the texture pack folders.
+    Tex(TexDir),
     /// `extra_sets[i]`.
     ExtraSet(usize),
     AddSet,
+}
+
+/// The texture pack folders (`[textures]` in config.toml).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TexDir {
+    Dolphin,
+    DolphinOff,
+    N64,
+    N64Cache,
+    N64Off,
+    RetroArch,
+}
+
+impl TexDir {
+    const ALL: [TexDir; 6] = [TexDir::Dolphin, TexDir::DolphinOff, TexDir::N64, TexDir::N64Cache, TexDir::N64Off, TexDir::RetroArch];
+
+    /// An "off" folder: which system's packs it holds.
+    fn off_for(self) -> Option<&'static str> {
+        match self {
+            TexDir::DolphinOff => Some("gc"),
+            TexDir::N64Off => Some("n64"),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            TexDir::Dolphin => "Dolphin textures",
+            TexDir::N64 => "N64 textures",
+            TexDir::N64Cache => "N64 texture cache",
+            TexDir::DolphinOff => "GameCube packs that are off",
+            TexDir::N64Off => "N64 packs that are off",
+            TexDir::RetroArch => "RetroArch core options",
+        }
+    }
+
+    fn note(self) -> &'static str {
+        match self {
+            TexDir::Dolphin => "GameCube packs, a folder per disc ID",
+            TexDir::N64 => "Mupen64Plus hires_texture, a folder per ROM",
+            TexDir::N64Cache => "N64 packs that come as .hts / .htc",
+            TexDir::DolphinOff | TexDir::N64Off => "same drive as the textures: on/off just renames",
+            TexDir::RetroArch => "N64 hi-res textures get turned on here",
+        }
+    }
+
+    fn get(self, t: &crate::config::TextureDirs) -> Option<&PathBuf> {
+        match self {
+            TexDir::Dolphin => t.dolphin.as_ref(),
+            TexDir::N64 => t.n64.as_ref(),
+            TexDir::N64Cache => t.n64_cache.as_ref(),
+            TexDir::DolphinOff => t.dolphin_off.as_ref(),
+            TexDir::N64Off => t.n64_off.as_ref(),
+            TexDir::RetroArch => t.retroarch_options.as_ref(),
+        }
+    }
+
+    fn get_mut(self, t: &mut crate::config::TextureDirs) -> &mut Option<PathBuf> {
+        match self {
+            TexDir::Dolphin => &mut t.dolphin,
+            TexDir::N64 => &mut t.n64,
+            TexDir::N64Cache => &mut t.n64_cache,
+            TexDir::DolphinOff => &mut t.dolphin_off,
+            TexDir::N64Off => &mut t.n64_off,
+            TexDir::RetroArch => &mut t.retroarch_options,
+        }
+    }
+
+    /// The folder the texture tab uses for it now.
+    fn live(self, d: &crate::textures::Dirs) -> Option<PathBuf> {
+        match self {
+            TexDir::Dolphin => Some(d.dolphin.clone()),
+            TexDir::N64 => Some(d.n64.clone()),
+            TexDir::N64Cache => Some(d.n64_cache.clone()),
+            TexDir::DolphinOff => Some(d.dolphin_off.clone()),
+            TexDir::N64Off => Some(d.n64_off.clone()),
+            TexDir::RetroArch => d.retroarch_opts.clone(),
+        }
+    }
 }
 
 /// What the Config tab's row menu does to the row's setting.
@@ -84,6 +165,7 @@ impl CfgEdit {
                 "Browser command for Vimm pages, the URL is added (empty: Firefox/Chrome; e.g. terminal-browser open)".into()
             }
             (Field::Poll, _) => "Seconds between TorBox checks while games download".into(),
+            (Field::Tex(t), _) => format!("{} (empty: detect)", t.label()),
             (Field::AddSet, _) => "archive.org identifier or URL of a set to search".into(),
             _ => String::new(),
         }
@@ -196,7 +278,7 @@ impl App {
             Field::RomsDir,
             "ROMs folder",
             tilde(&self.cfg.roms_dir),
-            if missing { "✗ not there".into() } else { "RetroDECK's roms folder".into() },
+            if missing { "✗ not there".into() } else { "holds snes/, psx/, …".into() },
             missing.then_some(false),
         ));
         rows.push(item(
@@ -206,6 +288,24 @@ impl App {
             "watched for Vimm games".into(),
             None,
         ));
+
+        rows.push(CfgRow::Header(match self.cfg.textures.setup.as_deref() {
+            Some(crate::setup::EMUDECK) => "Texture packs · EmuDeck",
+            Some(crate::setup::RETRODECK) => "Texture packs · RetroDECK",
+            _ => "Texture packs",
+        }));
+        for t in TexDir::ALL {
+            let path = t.live(&self.tex.dirs);
+            let value = path.as_deref().map_or_else(|| "none".into(), tilde);
+            let there = path.as_deref().is_some_and(|p| p.exists() || p.parent().is_some_and(Path::is_dir));
+            let problem = t.off_for().and_then(|sys| self.tex.move_problems.iter().find(|(s, _)| *s == sys)).map(|(_, why)| why);
+            let (note, ok) = match problem {
+                Some(why) => (format!("✗ {why}"), Some(false)),
+                None if path.is_some() && !there => ("✗ not there".into(), Some(false)),
+                None => (t.note().into(), None),
+            };
+            rows.push(item(Field::Tex(t), t.label(), value, note, ok));
+        }
 
         rows.push(CfgRow::Header("Other"));
         rows.push(item(
@@ -335,6 +435,7 @@ impl App {
             Field::DownloadsDir => self.cfg.downloads_dir.as_deref().map(tilde).unwrap_or_default(),
             Field::Browser => self.cfg.browser.clone().unwrap_or_default(),
             Field::Poll => self.cfg.poll_secs.to_string(),
+            Field::Tex(t) => t.live(&self.tex.dirs).as_deref().map(tilde).unwrap_or_default(),
             _ => String::new(),
         };
         self.cfg_tab.edit = Some(CfgEdit { field, email: None, text });
@@ -395,6 +496,11 @@ impl App {
                 }
                 .to_string()
             }
+            Field::Tex(t) => {
+                items.push(edit("Change…"));
+                items.push(clear("Detect again"));
+                t.label().to_string()
+            }
             Field::ExtraSet(i) => {
                 let Some(c) = self.cfg.extra_sets.get(i) else { return };
                 items.push(clear("Remove this set"));
@@ -451,6 +557,7 @@ impl App {
                         self.status = "Vimm pages open in Firefox or Chrome".into();
                     }
                     Field::Poll => self.set_poll(crate::config::Config::default().poll_secs),
+                    Field::Tex(t) => self.set_tex_dir(t, None),
                     Field::ExtraSet(i) => self.remove_extra_set(i),
                     _ => return,
                 }
@@ -467,6 +574,24 @@ impl App {
         self.status = format!("ROMs folder: {}{}", tilde(&dir), if dir.is_dir() { "" } else { " (not there yet)" });
         self.cfg.roms_dir = dir;
         self.needs_restart("the ROMs folder");
+    }
+
+    /// Change a texture folder (None: the detected one) and move the packs that are on.
+    fn set_tex_dir(&mut self, t: TexDir, path: Option<PathBuf>) {
+        let path = path.or_else(|| {
+            let env = crate::setup::Env::current()?;
+            t.get(&crate::setup::detect(&self.ctx.roms_dir, &env).textures).cloned()
+        });
+        *t.get_mut(&mut self.cfg.textures) = path;
+        let new = crate::textures::Dirs::new(&self.ctx.roms_dir, &self.cfg.textures);
+        let old = std::mem::replace(&mut self.tex.dirs, new);
+        self.tex.move_problems = self.tex.dirs.move_problems();
+        let shown = t.live(&self.tex.dirs).as_deref().map_or_else(|| "none".into(), tilde);
+        self.status = match crate::textures::relocate(&old, &self.tex.dirs) {
+            Ok(0) => format!("{}: {shown}", t.label()),
+            Ok(n) => format!("{}: {shown} · moved {n} pack(s) that were on", t.label()),
+            Err(e) => format!("{}: {shown} · couldn't move the packs that were on: {e:#}", t.label()),
+        };
     }
 
     fn set_poll(&mut self, secs: u64) {
@@ -570,6 +695,10 @@ impl App {
                 }
                 _ => self.status = format!("'{text}': give a number of seconds, 2 or more"),
             },
+            Field::Tex(t) => {
+                self.set_tex_dir(t, (!text.is_empty()).then(|| expand(&text)));
+                self.save_config();
+            }
             Field::AddSet if !text.is_empty() => self.add_extra_set(&text),
             _ => {}
         }

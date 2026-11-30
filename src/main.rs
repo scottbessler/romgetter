@@ -13,6 +13,7 @@ mod names;
 mod ps3;
 mod realdebrid;
 mod remotezip;
+mod setup;
 mod sources;
 mod systems;
 mod tbzips;
@@ -27,10 +28,35 @@ use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPast
 use ratatui::crossterm::execute;
 use std::time::Duration;
 
+/// Fill in the folders for the setup the ROMs folder belongs to (RetroDECK / EmuDeck), save
+/// them, and move texture packs into folders that changed.
+fn detect_setup(cfg: &mut config::Config, config_file: &std::path::Path) {
+    let Some(env) = setup::Env::current() else { return };
+    let (old, old_roms) = (textures::Dirs::new(&cfg.roms_dir, &cfg.textures), cfg.roms_dir.clone());
+    let changes = setup::apply(cfg, &env);
+    if changes.is_empty() {
+        return;
+    }
+    eprintln!("romgetter: {}", changes.join("; "));
+    if let Err(e) = cfg.save(config_file) {
+        eprintln!("romgetter: couldn't save {}: {e:#}", config_file.display());
+    }
+    let new = textures::Dirs::new(&cfg.roms_dir, &cfg.textures);
+    // a different ROMs folder is a different setup: its packs aren't these
+    if old_roms == cfg.roms_dir {
+        match textures::relocate(&old, &new) {
+            Ok(0) => {}
+            Ok(n) => eprintln!("romgetter: moved {n} texture pack(s) to the new folders"),
+            Err(e) => eprintln!("romgetter: couldn't move texture packs: {e:#}"),
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let paths = config::Paths::new()?;
     let mut cfg = config::Config::load(&paths.config_file)?;
+    detect_setup(&mut cfg, &paths.config_file);
     let lib = library::Library::load(paths.library_file.clone())?;
 
     // `romgetter archive-login [email]` / `archive-logout`: keep an archive.org session so
@@ -129,7 +155,7 @@ async fn main() -> Result<()> {
             let Some((pack, tag)) = hit else { anyhow::bail!("no pack for a game on disk matches {words:?}") };
             let b = pack.default_build().ok_or_else(|| anyhow::anyhow!("{} is only on a web page", pack.name))?;
             println!("installing {} / {} ({}) for {}", pack.game, pack.author, pack.builds[b].label, tag.as_deref().unwrap_or("?"));
-            let dirs = textures::Dirs::for_roms(&cfg.roms_dir);
+            let dirs = textures::Dirs::new(&cfg.roms_dir, &cfg.textures);
             let (stx, mut srx) = tokio::sync::mpsc::unbounded_channel();
             tokio::spawn(textures::get(pack.clone(), pack.builds[b].clone(), tag, dirs, ctx, move |s| {
                 let _ = stx.send(s);

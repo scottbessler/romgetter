@@ -11,9 +11,11 @@
 //! Real-Debrid; plain file servers (EmulationKing's, evilgames.eu), which neither takes, download directly.
 //! Pages only a person can use (Patreon, Gumroad, forums) open in a browser.
 //!
-//! Installed packs live in `texture_packs/romgetter/<pack>/<folder>`; enabling one moves its
-//! folder into the emulator's texture folder (`Dolphin/Textures/<disc ID>` or
-//! `Mupen64Plus/hires_texture/<ROM name>`), disabling moves it back.
+//! Installed packs wait in an "off" folder (RetroDECK: `texture_packs/romgetter/<pack>/<folder>`,
+//! EmuDeck: `romgetter-off` next to the emulator's texture folder); enabling one renames its
+//! folder into the emulator's texture folder (Dolphin's `Load/Textures/<disc ID>` or
+//! Mupen64Plus's `hires_texture/<ROM name>`; where those are depends on the setup, see
+//! `setup`), disabling moves it back.
 
 use crate::jobs::{self, Ctx, LocalState};
 use crate::torbox::Kind;
@@ -455,7 +457,8 @@ fn read_xlsx(bytes: &[u8]) -> Result<Vec<(&'static str, Cells)>> {
     };
     let mut out = Vec::new();
     for (tab, system) in SHEET_TABS {
-        let Some(sheet) = tags(&workbook, "sheet").into_iter().find(|t| attr(t, "name").map(|n| unescape(&n)).as_deref() == Some(tab)) else {
+        let Some(sheet) = tags(&workbook, "sheet").into_iter().find(|t| attr(t, "name").map(|n| unescape(&n)).as_deref() == Some(tab))
+        else {
             continue;
         };
         let Some(path) = attr(&sheet, "r:id").and_then(|id| target(&wb_rels, &id)) else { continue };
@@ -475,16 +478,18 @@ fn read_xlsx(bytes: &[u8]) -> Result<Vec<(&'static str, Cells)>> {
             let t = if attr(&format!(" {tag}"), "t").as_deref() == Some("s") {
                 v.parse::<usize>().ok().and_then(|i| strings.get(i)).cloned().unwrap_or_default()
             } else if let Some((_, is)) = body.split_once("<is>") {
-                is.split("<t").skip(1).filter_map(|t| t.split_once('>')).map(|(_, r)| unescape(r.split("</t>").next().unwrap_or(""))).collect()
+                is.split("<t")
+                    .skip(1)
+                    .filter_map(|t| t.split_once('>'))
+                    .map(|(_, r)| unescape(r.split("</t>").next().unwrap_or("")))
+                    .collect()
             } else {
                 unescape(v)
             };
             text.insert(r, t.trim().to_string());
         }
-        let links = tags(&xml, "hyperlink")
-            .iter()
-            .filter_map(|h| Some((attr(h, "ref")?, unescape(&target(&rels, &attr(h, "r:id")?)?))))
-            .collect();
+        let links =
+            tags(&xml, "hyperlink").iter().filter_map(|h| Some((attr(h, "ref")?, unescape(&target(&rels, &attr(h, "r:id")?)?)))).collect();
         out.push((system, (text, links)));
     }
     Ok(out)
@@ -499,16 +504,17 @@ fn parse_sheet(bytes: &[u8]) -> Result<Vec<Pack>> {
         let cell = |col: &str, row: u32| text.get(&format!("{col}{row}")).map(String::as_str).filter(|s| !s.is_empty() && *s != "N/A");
         let link = |col: &str, row: u32| links.get(&format!("{col}{row}")).filter(|u| u.starts_with("http")).cloned();
         // columns by heading, from the row that has "Game Title"
-        let Some(head) = (1..20).find(|&r| ('A'..='Z').any(|c| cell(&c.to_string(), r) == Some("Game Title")))
-        else {
+        let Some(head) = (1..20).find(|&r| ('A'..='Z').any(|c| cell(&c.to_string(), r) == Some("Game Title"))) else {
             continue;
         };
         let col = |name: &str| ('A'..='Z').map(|c| c.to_string()).find(|c| cell(c, head).is_some_and(|h| h.eq_ignore_ascii_case(name)));
         let (Some(title), Some(dl)) = (col("Game Title"), col("Download")) else { continue };
         let [mirror, region, serial, size, restriction, status, kind, author, tip] =
-            ["Mirror Download", "Region", "Serial Number", "Size", "Restriction", "Status", "Type", "Pack Author", "Tip the Author"].map(col);
+            ["Mirror Download", "Region", "Serial Number", "Size", "Restriction", "Status", "Type", "Pack Author", "Tip the Author"]
+                .map(col);
         let get = |c: &Option<String>, r: u32| c.as_deref().and_then(|c| cell(c, r));
-        let last = text.keys().filter_map(|k| k.trim_start_matches(|c: char| c.is_ascii_alphabetic()).parse::<u32>().ok()).max().unwrap_or(0);
+        let last =
+            text.keys().filter_map(|k| k.trim_start_matches(|c: char| c.is_ascii_alphabetic()).parse::<u32>().ok()).max().unwrap_or(0);
         for r in head + 1..=last {
             let Some(game) = cell(&title, r) else { continue };
             let Some(main) = link(&dl, r) else { continue };
@@ -592,7 +598,11 @@ fn parse_evilgames(page: &str, html: &str) -> Vec<Build> {
             ("png", _) => 3,
             _ => continue,
         };
-        let label = format!("GLideN64 {}{}", format.to_uppercase(), if res.is_empty() { String::new() } else { format!(" {}", res.to_uppercase()) });
+        let label = format!(
+            "GLideN64 {}{}",
+            format.to_uppercase(),
+            if res.is_empty() { String::new() } else { format!(" {}", res.to_uppercase()) }
+        );
         let url = format!("{base}/files/texture-packs/{href}");
         if !builds.iter().any(|(_, b)| b.url == url) {
             builds.push((rank, Build { label, url, size: 0 }));
@@ -779,46 +789,124 @@ pub fn fits(p: &Pack, system: &str, name: &str, tag: Option<&str>) -> bool {
 
 // ---------- where packs go ----------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {
-    /// RetroDECK's texture_packs folder.
-    pub root: PathBuf,
+    /// Dolphin's texture folder (a folder per disc ID).
+    pub dolphin: PathBuf,
+    /// Mupen64Plus's hires_texture folder (a folder per ROM name).
+    pub n64: PathBuf,
+    /// Mupen64Plus's cache folder (.hts / .htc packs).
+    pub n64_cache: PathBuf,
+    /// Where GameCube packs that are off wait (and downloads unpack). It has to be on the
+    /// same drive as `dolphin`: turning a pack on or off only ever renames it. Also holds
+    /// romgetter's list of installed packs.
+    pub dolphin_off: PathBuf,
+    /// The same for N64 packs (same drive as `n64` and `n64_cache`).
+    pub n64_off: PathBuf,
     /// RetroArch's core options file (turns on N64 hi-res textures). None: leave alone.
     pub retroarch_opts: Option<PathBuf>,
 }
 
 impl Dirs {
-    /// Next to the roms folder, as RetroDECK lays things out.
+    /// RetroDECK's layout, next to the roms folder.
+    #[cfg(test)]
     pub fn for_roms(roms_dir: &Path) -> Self {
-        let root = roms_dir.parent().unwrap_or(roms_dir).join("texture_packs");
-        let retroarch_opts = directories::BaseDirs::new()
-            .map(|b| b.home_dir().join(".var/app/net.retrodeck.retrodeck/config/retroarch/retroarch-core-options.cfg"));
-        Self { root, retroarch_opts }
+        Self::new(roms_dir, &crate::config::TextureDirs::default())
+    }
+
+    /// The configured folders; any left out are RetroDECK's.
+    pub fn new(roms_dir: &Path, t: &crate::config::TextureDirs) -> Self {
+        let home = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf());
+        let rd = crate::setup::retrodeck(roms_dir, home.as_deref());
+        let pick = |a: &Option<PathBuf>, b: Option<PathBuf>| a.clone().or(b).unwrap_or_default();
+        Self {
+            dolphin: pick(&t.dolphin, rd.dolphin),
+            n64: pick(&t.n64, rd.n64),
+            n64_cache: pick(&t.n64_cache, rd.n64_cache),
+            dolphin_off: pick(&t.dolphin_off, rd.dolphin_off),
+            n64_off: pick(&t.n64_off, rd.n64_off),
+            retroarch_opts: t.retroarch_options.clone().or(rd.retroarch_options),
+        }
     }
 
     /// Where the emulator looks for a pack's folder.
     pub fn live(&self, system: &str) -> PathBuf {
         match system {
-            "n64" => self.root.join("retroarch-core/Mupen64Plus/hires_texture"),
-            _ => self.root.join("Dolphin/Textures"),
+            "n64" => self.n64.clone(),
+            _ => self.dolphin.clone(),
         }
     }
 
     fn n64_cache(&self) -> PathBuf {
-        self.root.join("retroarch-core/Mupen64Plus/cache")
+        self.n64_cache.clone()
     }
 
+    /// Where packs for `system` wait while off.
+    pub fn off(&self, system: &str) -> &Path {
+        match system {
+            "n64" => &self.n64_off,
+            _ => &self.dolphin_off,
+        }
+    }
+
+    /// Pack keys start with their system ("gc/…", "n64/…").
     fn store(&self, key: &str) -> PathBuf {
-        self.root.join("romgetter").join(key.replace('/', "_"))
+        self.off(key.split('/').next().unwrap_or_default()).join(key.replace('/', "_"))
     }
 
     fn work(&self, key: &str) -> PathBuf {
-        self.root.join("romgetter/.work").join(key.replace('/', "_"))
+        self.off(key.split('/').next().unwrap_or_default()).join(".work").join(key.replace('/', "_"))
     }
 
     fn state_file(&self) -> PathBuf {
-        self.root.join("romgetter/installed.json")
+        self.dolphin_off.join("installed.json")
     }
+
+    /// Folder pairs packs can't be renamed between (different drives, or no way to
+    /// write), with why: turning packs on and off there would fail.
+    pub fn move_problems(&self) -> Vec<(&'static str, String)> {
+        let mut out = Vec::new();
+        for (system, off, live) in
+            [("gc", &self.dolphin_off, &self.dolphin), ("n64", &self.n64_off, &self.n64), ("n64", &self.n64_off, &self.n64_cache)]
+        {
+            if let Err(e) = can_rename(off, live) {
+                out.push((system, format!("{e:#}")));
+            }
+        }
+        out.dedup_by(|a, b| a.0 == b.0);
+        out
+    }
+}
+
+/// The closest folder at or above `p` that exists.
+fn existing_ancestor(p: &Path) -> Option<&Path> {
+    p.ancestors().find(|a| a.is_dir())
+}
+
+/// Whether a file can be renamed (not copied) from folder `a` to folder `b`, tried for
+/// real with a small file in the closest existing folder of each (nothing is created).
+pub fn can_rename(a: &Path, b: &Path) -> Result<()> {
+    let (Some(ea), Some(eb)) = (existing_ancestor(a), existing_ancestor(b)) else {
+        bail!("{} or {} has no folder above it", a.display(), b.display());
+    };
+    let name = format!(".romgetter-move-test-{}", std::process::id());
+    let (from, to) = (ea.join(&name), eb.join(&name));
+    fs::write(&from, b"").with_context(|| format!("can't write to {}", ea.display()))?;
+    let res = fs::rename(&from, &to);
+    let _ = fs::remove_file(if res.is_ok() { &to } else { &from });
+    res.with_context(|| format!("can't move files from {} to {} (different drives?)", ea.display(), eb.display()))
+}
+
+/// Rename a pack's folder or file between its off and live folders. Never a copy: a pack
+/// can be gigabytes, so the two folders have to be on the same drive.
+fn flip(src: &Path, dest: &Path) -> Result<()> {
+    fs::rename(src, dest).with_context(|| {
+        format!(
+            "couldn't move {} to {} (if they're on different drives, set where packs that are off go in the Config tab)",
+            src.display(),
+            dest.display()
+        )
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -840,7 +928,7 @@ pub fn load_installed(d: &Dirs) -> HashMap<String, Installed> {
 }
 
 pub fn save_installed(d: &Dirs, all: &HashMap<String, Installed>) -> Result<()> {
-    fs::create_dir_all(d.state_file().parent().unwrap_or(&d.root))?;
+    fs::create_dir_all(&d.dolphin_off)?;
     fs::write(d.state_file(), serde_json::to_vec_pretty(all)?)?;
     Ok(())
 }
@@ -868,12 +956,12 @@ pub fn enable(d: &Dirs, key: &str, all: &mut HashMap<String, Installed>) -> Resu
         if dest.exists() {
             bail!("{} already exists (put there by hand?); move it away first", dest.display());
         }
-        fs::rename(&src, &dest).with_context(|| format!("moving the pack to {}", dest.display()))?;
+        flip(&src, &dest)?;
     }
     let cache = d.n64_cache();
     for f in &inst.cache_files {
         fs::create_dir_all(&cache)?;
-        fs::rename(d.store(key).join(f), cache.join(f)).with_context(|| format!("moving {f} to {}", cache.display()))?;
+        flip(&d.store(key).join(f), &cache.join(f))?;
     }
     if inst.system == "n64"
         && let Some(opts) = &d.retroarch_opts
@@ -894,10 +982,10 @@ pub fn disable(d: &Dirs, key: &str, all: &mut HashMap<String, Installed>) -> Res
     fs::create_dir_all(&store)?;
     let live = d.live(&inst.system).join(&inst.folder);
     if live.exists() {
-        fs::rename(&live, store.join(&inst.folder)).with_context(|| format!("moving {} back", live.display()))?;
+        flip(&live, &store.join(&inst.folder))?;
     }
     for f in &inst.cache_files {
-        let _ = fs::rename(d.n64_cache().join(f), store.join(f));
+        let _ = flip(&d.n64_cache().join(f), &store.join(f));
     }
     all.get_mut(key).expect("checked above").enabled = false;
     save_installed(d, all)
@@ -922,6 +1010,72 @@ pub fn remove(d: &Dirs, key: &str, all: &mut HashMap<String, Installed>) -> Resu
         fs::remove_dir_all(&store)?;
     }
     save_installed(d, all)
+}
+
+/// Move a file or folder; across drives it's copied and the original deleted. Only for
+/// moving packs when a folder setting changes (once), never for turning packs on and off.
+fn move_path(src: &Path, dest: &Path) -> Result<()> {
+    if fs::rename(src, dest).is_ok() {
+        return Ok(());
+    }
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::metadata(src)?; // missing: report that, not a copy error
+    copy_all(src, dest)?;
+    if src.is_dir() { fs::remove_dir_all(src) } else { fs::remove_file(src) }?;
+    Ok(())
+}
+
+fn copy_all(src: &Path, dest: &Path) -> Result<()> {
+    if src.is_dir() {
+        fs::create_dir_all(dest)?;
+        for e in fs::read_dir(src)?.flatten() {
+            copy_all(&e.path(), &dest.join(e.file_name()))?;
+        }
+    } else {
+        fs::copy(src, dest)?;
+    }
+    Ok(())
+}
+
+/// The texture folders changed (`old` → `new`): move the packs into the new ones, and turn on N64 hi-res textures in the new RetroArch if an N64 pack is on.
+/// Returns how many packs moved.
+pub fn relocate(old: &Dirs, new: &Dirs) -> Result<usize> {
+    if old.state_file() != new.state_file() && old.state_file().exists() && !new.state_file().exists() {
+        fs::create_dir_all(&new.dolphin_off)?;
+        move_path(&old.state_file(), &new.state_file())?;
+    }
+    let all = load_installed(new);
+    let mut moved = 0;
+    // packs that are off: from the old off folder to the new one
+    for key in all.iter().filter(|(_, i)| !i.enabled).map(|(k, _)| k) {
+        let (from, to) = (old.store(key), new.store(key));
+        if from != to && from.exists() && !to.exists() {
+            move_path(&from, &to).with_context(|| format!("moving {} to {}", from.display(), to.display()))?;
+            moved += 1;
+        }
+    }
+    for inst in all.values().filter(|i| i.enabled) {
+        let (from, to) = (old.live(&inst.system).join(&inst.folder), new.live(&inst.system).join(&inst.folder));
+        if from != to && from.exists() && !to.exists() {
+            move_path(&from, &to).with_context(|| format!("moving {} to {}", from.display(), to.display()))?;
+            moved += 1;
+        }
+        for f in &inst.cache_files {
+            let (from, to) = (old.n64_cache.join(f), new.n64_cache.join(f));
+            if from != to && from.exists() && !to.exists() {
+                move_path(&from, &to)?;
+                moved += 1;
+            }
+        }
+        if inst.system == "n64"
+            && let Some(opts) = &new.retroarch_opts
+        {
+            set_core_option(opts, "mupen64plus-txHiresEnable", "True")?;
+        }
+    }
+    Ok(moved)
 }
 
 /// Set `key = "value"` in a RetroArch options file (adding the line if missing).
@@ -1418,11 +1572,72 @@ mod tests {
     }
 
     #[test]
+    fn relocate_moves_packs() {
+        let root = std::env::temp_dir().join(format!("romgetter-texmove-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let old = Dirs { retroarch_opts: None, ..Dirs::for_roms(&root.join("roms")) };
+        let new = Dirs { dolphin: root.join("Load/Textures"), dolphin_off: root.join("Load/romgetter-off"), ..old.clone() };
+        let on = Installed { system: "gc".into(), folder: "GLM".into(), build: "x".into(), enabled: true, size: 1, cache_files: vec![] };
+        let off = Installed { folder: "GM8".into(), enabled: false, ..on.clone() };
+        let all = HashMap::from([("gc/lm/a".to_string(), on), ("gc/mp/b".to_string(), off)]);
+        save_installed(&old, &all).unwrap();
+        fs::create_dir_all(old.dolphin.join("GLM")).unwrap();
+        fs::write(old.dolphin.join("GLM/t.png"), b"x").unwrap();
+        fs::create_dir_all(old.store("gc/mp/b").join("GM8")).unwrap();
+        fs::create_dir_all(old.dolphin.join("GM8")).unwrap(); // not romgetter's: stays
+        assert_eq!(relocate(&old, &new).unwrap(), 2);
+        assert!(new.dolphin.join("GLM/t.png").exists());
+        assert!(!old.dolphin.join("GLM").exists());
+        assert!(new.store("gc/mp/b").join("GM8").exists());
+        assert!(old.dolphin.join("GM8").exists());
+        assert_eq!(load_installed(&new).len(), 2, "the list of packs moves with the off folder");
+        assert_eq!(relocate(&old, &new).unwrap(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn off_folders_are_per_system_and_checked_by_renaming() {
+        let root = std::env::temp_dir().join(format!("romgetter-texoff-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("bios")).unwrap();
+        // EmuDeck-like: each off folder next to its live folder, none of them made yet
+        let d = Dirs {
+            dolphin: root.join("Dolphin/Load/Textures"),
+            dolphin_off: root.join("Dolphin/Load/romgetter-off"),
+            n64: root.join("bios/Mupen64plus/hires_texture"),
+            n64_cache: root.join("bios/Mupen64plus/cache"),
+            n64_off: root.join("bios/Mupen64plus/romgetter-off"),
+            retroarch_opts: None,
+        };
+        assert_eq!(d.store("gc/lm/a"), root.join("Dolphin/Load/romgetter-off/gc_lm_a"));
+        assert_eq!(d.store("n64/mk/b"), root.join("bios/Mupen64plus/romgetter-off/n64_mk_b"));
+        assert_eq!(d.move_problems(), vec![]);
+        assert!(!root.join("Dolphin").exists(), "checking creates nothing");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1, "the test file is gone");
+        // a folder packs can't go into: reported, and the test file doesn't stay behind
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = root.join("locked");
+            fs::create_dir_all(&locked).unwrap();
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+            let writable = fs::write(locked.join("probe"), b"").is_ok(); // running as root
+            if !writable {
+                let e = can_rename(&root.join("bios"), &locked.join("Textures")).unwrap_err();
+                assert!(format!("{e:#}").contains("can't move files"), "{e:#}");
+                assert_eq!(fs::read_dir(root.join("bios")).unwrap().count(), 0);
+            }
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn installs_enables_and_disables() {
         let root = std::env::temp_dir().join(format!("romgetter-texinst-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let opts = root.join("retroarch-core-options.cfg");
-        let d = Dirs { root: root.join("texture_packs"), retroarch_opts: Some(opts.clone()) };
+        let d = Dirs { retroarch_opts: Some(opts.clone()), ..Dirs::for_roms(&root.join("roms")) };
         fs::create_dir_all(&root).unwrap();
         fs::write(&opts, "mupen64plus-txFilterMode = \"None\"\nmupen64plus-txHiresEnable = \"False\"\n").unwrap();
 

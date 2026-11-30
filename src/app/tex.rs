@@ -7,7 +7,6 @@ use crate::textures::{self, Catalog, Dirs, Installed, Pack, Reach, TexState};
 use ratatui::widgets::ListState;
 use std::collections::{HashMap, HashSet};
 
-
 /// Catalog packs name their system after the sheet's tab; the library uses its own folder
 /// names (`systems.rs`). Keep only the ones the library knows about.
 fn known_system(s: &str) -> Option<&'static str> {
@@ -46,6 +45,8 @@ pub struct TexTab {
     /// Game ids whose packs are shown (`▾`) under the game row.
     pub expanded: HashSet<String>,
     pub dirs: Dirs,
+    /// Off folders packs can't be renamed out of (`Dirs::move_problems`), by system.
+    pub move_problems: Vec<(&'static str, String)>,
     opened: bool,
 }
 
@@ -74,8 +75,8 @@ pub enum TexRow {
 }
 
 impl TexTab {
-    pub fn new(roms_dir: &std::path::Path) -> Self {
-        let dirs = Dirs::for_roms(roms_dir);
+    pub fn new(roms_dir: &std::path::Path, folders: &crate::config::TextureDirs) -> Self {
+        let dirs = Dirs::new(roms_dir, folders);
         Self {
             catalog: None,
             loading: false,
@@ -88,6 +89,7 @@ impl TexTab {
             on_disk: HashMap::new(),
             collapsed: HashSet::new(),
             expanded: HashSet::new(),
+            move_problems: dirs.move_problems(),
             dirs,
             opened: false,
         }
@@ -200,8 +202,10 @@ impl App {
             }
             for (_, id, packs) in games {
                 let Some(gi) = self.lib.games.iter().position(|g| &g.id == id) else { continue };
-                let enabled =
-                    packs.iter().filter(|&&pi| self.tex.pack(pi).and_then(|p| self.tex.installed.get(&p.key)).is_some_and(|i| i.enabled)).count();
+                let enabled = packs
+                    .iter()
+                    .filter(|&&pi| self.tex.pack(pi).and_then(|p| self.tex.installed.get(&p.key)).is_some_and(|i| i.enabled))
+                    .count();
                 rows.push(TexRow::Game { game: gi, packs: packs.len(), enabled });
                 if self.tex.expanded.contains(id) {
                     rows.extend(packs.iter().map(|&p| TexRow::Pack(gi, p)));

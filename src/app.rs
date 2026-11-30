@@ -694,7 +694,7 @@ pub struct App {
 impl App {
     pub fn new(cfg: Config, cache_dir: PathBuf, lib: Library, tx: UnboundedSender<Msg>, local_tx: LocalTx, ctx: jobs::Ctx) -> Self {
         let downloads_dir = cfg.downloads_dir.clone().unwrap_or_else(vimm::default_downloads_dir);
-        let tex = TexTab::new(&ctx.roms_dir);
+        let tex = TexTab::new(&ctx.roms_dir, &cfg.textures);
         let mut sets: Vec<SetRef> = Vec::new();
         // Minerva first: it wins dedupe for files TorBox has cached (others are hidden).
         let mut minerva_stale = Vec::new();
@@ -4738,7 +4738,7 @@ mod tests {
 
         // installed (off): Enter turns it on, again turns it off
         let d = app.tex.dirs.clone();
-        let store = d.root.join("romgetter/gc_lm_cool/GLM");
+        let store = d.dolphin_off.join("gc_lm_cool/GLM");
         std::fs::create_dir_all(&store).unwrap();
         std::fs::write(store.join("tex1.png"), b"x").unwrap();
         let inst =
@@ -4749,7 +4749,7 @@ mod tests {
         app.press(KeyCode::Enter);
         assert!(!d.live("gc").join("GLM").exists());
         assert!(store.join("tex1.png").exists());
-        let _ = std::fs::remove_dir_all(&d.root);
+        let _ = std::fs::remove_dir_all(d.dolphin_off.parent().unwrap());
     }
 
     #[tokio::test]

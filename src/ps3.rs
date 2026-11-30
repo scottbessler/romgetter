@@ -290,11 +290,8 @@ async fn pack_loose(rels: Vec<String>, ctx: &Ctx, send: &impl Fn(LocalState)) ->
         return Ok(rels);
     }
     let _turn = crate::compress::turn(base(&inputs[0]), send).await;
-    let tracks: std::collections::HashSet<String> = inputs
-        .iter()
-        .flat_map(|r| crate::compress::disc_files(&roms.join(r)).into_iter().skip(1))
-        .map(|p| rel_of(&p, roms))
-        .collect();
+    let tracks: std::collections::HashSet<String> =
+        inputs.iter().flat_map(|r| crate::compress::disc_files(&roms.join(r)).into_iter().skip(1)).map(|p| rel_of(&p, roms)).collect();
     let mut gone = std::collections::HashSet::new();
     let mut packed: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for rel in inputs.iter().filter(|r| !tracks.contains(*r)) {

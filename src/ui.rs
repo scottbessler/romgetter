@@ -621,10 +621,7 @@ fn draw_textures(f: &mut Frame, app: &mut App, area: Rect) {
                 let arrow = if *collapsed { "▸" } else { "▾" };
                 ListItem::new(Line::from(vec![
                     Span::styled(format!("{arrow} {}", systems::label(system)), Style::new().fg(Color::Magenta).bold()),
-                    Span::styled(
-                        format!("  {with_packs} of {on_disk} on disk · {packs} pack{}", if *packs == 1 { "" } else { "s" }),
-                        DIM,
-                    ),
+                    Span::styled(format!("  {with_packs} of {on_disk} on disk · {packs} pack{}", if *packs == 1 { "" } else { "s" }), DIM),
                 ]))
             }
             TexRow::Game { game, packs, enabled } => {
@@ -686,7 +683,7 @@ fn draw_textures(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let packs = app.tex.catalog.as_ref().map_or(0, |c| c.packs.len());
     let loading = if app.tex.loading { " · fetching lists…" } else { "" };
-    let title = format!(" Texture packs · {packs} listed{loading} · {} ", app.tex.dirs.root.display());
+    let title = format!(" Texture packs · {packs} listed{loading} · {} ", crate::app::tilde(&app.tex.dirs.dolphin));
     let empty = rows.iter().all(|r| matches!(r, TexRow::System { with_packs: 0, .. }));
     f.render_stateful_widget(List::new(items).block(border(title, true)).highlight_style(HL), area, &mut app.tex.state);
     if let (Some(p), Some(rect)) = (&picked, about) {

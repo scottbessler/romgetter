@@ -198,8 +198,21 @@ pub fn sheet_refs(name: &str, text: &str) -> Vec<String> {
     .collect()
 }
 
-/// Files RetroDECK / ES-DE / emulators keep next to the games.
-const NOT_GAMES: &[&str] = &["systeminfo.txt", "metadata.txt", "gamelist.xml", "media", "images", "videos", "manuals", "downloaded_media"];
+/// Files RetroDECK / ES-DE / emulators keep next to the games, and the folders EmuDeck
+/// makes inside system folders (ps4/shortcuts, psvita/InstalledGames, xbox360/xbla).
+const NOT_GAMES: &[&str] = &[
+    "systeminfo.txt",
+    "metadata.txt",
+    "gamelist.xml",
+    "media",
+    "images",
+    "videos",
+    "manuals",
+    "downloaded_media",
+    "shortcuts",
+    "installedgames",
+    "xbla",
+];
 const NOT_GAME_EXT: &[&str] =
     &["part", "dkey", "key", "txt", "xml", "nfo", "jpg", "jpeg", "png", "srm", "sav", "state", "cfg", "ini", "log", "db"];
 
@@ -370,6 +383,8 @@ mod tests {
         std::fs::create_dir_all(dir.join("snes")).unwrap();
         std::fs::create_dir_all(dir.join("ps3/God of War III.ps3")).unwrap();
         std::fs::create_dir_all(dir.join("notasystem")).unwrap();
+        std::fs::create_dir_all(dir.join("psvita/InstalledGames")).unwrap();
+        std::fs::create_dir_all(dir.join("xbox360/xbla")).unwrap();
         for f in ["snes/Zelda (USA).zip", "snes/systeminfo.txt", "snes/.hidden", "snes/half.zip.part", "notasystem/x.zip"] {
             std::fs::write(dir.join(f), b"x").unwrap();
         }

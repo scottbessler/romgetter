@@ -23,7 +23,7 @@ pub struct Config {
     /// can't deliver: Real-Debrid can download one file out of a huge folder torrent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub real_debrid_api_key: Option<String>,
-    /// RetroDECK roms folder (contains snes/, gba/, psx/, ...).
+    /// RetroDECK / EmuDeck roms folder (contains snes/, gba/, psx/, ...).
     pub roms_dir: PathBuf,
     /// Seconds between TorBox status polls.
     #[serde(default = "default_poll")]
@@ -65,6 +65,38 @@ pub struct Config {
     /// an archive.org identifier), "archive.org" (live search) or "vimm".
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub sources: std::collections::BTreeMap<String, bool>,
+    /// Where texture packs go (see `TextureDirs`).
+    #[serde(default)]
+    pub textures: TextureDirs,
+}
+
+/// Where each emulator looks for texture packs. Filled in at startup for the setup the
+/// ROMs folder belongs to (RetroDECK or EmuDeck, see `setup`); any of them can be changed,
+/// and stays changed while the setup is the same one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextureDirs {
+    /// The setup the folders were found for ("RetroDECK", "EmuDeck").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<String>,
+    /// Dolphin's `Load/Textures` (GameCube packs, a folder per disc ID).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dolphin: Option<PathBuf>,
+    /// Mupen64Plus-Next's `hires_texture` (N64 packs, a folder per ROM name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n64: Option<PathBuf>,
+    /// Mupen64Plus-Next's `cache` (N64 packs that come as .hts / .htc files).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n64_cache: Option<PathBuf>,
+    /// Where GameCube packs that are off wait. Must be on the same drive as `dolphin`:
+    /// turning a pack on or off renames its folder, it's never copied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dolphin_off: Option<PathBuf>,
+    /// Where N64 packs that are off wait (same drive as `n64` and `n64_cache`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n64_off: Option<PathBuf>,
+    /// RetroArch's `retroarch-core-options.cfg`, where N64 hi-res textures get turned on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retroarch_options: Option<PathBuf>,
 }
 
 /// Groups of sets the old `use_*` switches covered.
@@ -119,6 +151,7 @@ impl Default for Config {
             extra_sets: Vec::new(),
             archive_login: None,
             sources: std::collections::BTreeMap::new(),
+            textures: TextureDirs::default(),
         }
     }
 }
