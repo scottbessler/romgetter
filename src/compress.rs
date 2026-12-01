@@ -6,7 +6,8 @@
 //! The tools come from RetroDECK, which ships MAME's `chdman` and Dolphin's
 //! `dolphin-tool` inside its flatpak (they're run through `flatpak run`, with the
 //! library path the component's own launcher sets). One on PATH is used first. Without
-//! a tool, games are simply unzipped as before.
+//! a tool, games are simply unzipped as before. On Windows they come from EmuDeck
+//! (`chdman.exe` in its backend tools, `DolphinTool.exe` next to its Dolphin).
 //!
 //! Which default emulator reads what (RetroDECK 0.11's es_systems.xml, 2026-11):
 //! CHD: SwanStation, Genesis Plus GX, Beetle PCE / PC-FX / Saturn, Opera, Flycast,
@@ -47,6 +48,22 @@ impl Tool {
         match self {
             Tool::Chdman => "chdman",
             Tool::DolphinTool => "dolphin-tool",
+        }
+    }
+
+    /// Its file names on Windows.
+    fn exe_names(self) -> &'static [&'static str] {
+        match self {
+            Tool::Chdman => &["chdman.exe"],
+            Tool::DolphinTool => &["DolphinTool.exe", "dolphin-tool.exe"],
+        }
+    }
+
+    /// Where EmuDeck for Windows keeps it, under %APPDATA%\EmuDeck.
+    fn emudeck_windows(self) -> &'static str {
+        match self {
+            Tool::Chdman => "backend/tools/chdconv/chdman.exe",
+            Tool::DolphinTool => "Emulators/Dolphin-x64/DolphinTool.exe",
         }
     }
 
@@ -121,9 +138,16 @@ pub fn available(tool: Tool) -> bool {
 }
 
 fn find(tool: Tool) -> Option<Runner> {
+    let names: Vec<&str> = if cfg!(windows) { tool.exe_names().to_vec() } else { vec![tool.bin()] };
     let on_path = std::env::var_os("PATH")
-        .and_then(|p| std::env::split_paths(&p).map(|d| d.join(tool.bin())).find(|p| p.is_file()))
+        .and_then(|p| std::env::split_paths(&p).flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file()))
         .map(Runner::Native);
+    if cfg!(windows) {
+        return on_path.or_else(|| {
+            let appdata = directories::BaseDirs::new()?.config_dir().join("EmuDeck");
+            Some(crate::setup::sub(&appdata, tool.emudeck_windows())).filter(|p| p.is_file()).map(Runner::Native)
+        });
+    }
     on_path.or_else(|| {
         let out = std::process::Command::new("flatpak")
             .args(["info", "--show-location", RETRODECK])
@@ -148,7 +172,7 @@ shift
 exec "$@""#;
 
 fn command(tool: Tool, args: Vec<OsString>, dirs: &[&Path]) -> Result<tokio::process::Command> {
-    let runner = runner(tool).ok_or_else(|| anyhow!("{} isn't installed (it comes with RetroDECK)", tool.bin()))?;
+    let runner = runner(tool).ok_or_else(|| anyhow!("{} isn't installed (it comes with RetroDECK and EmuDeck)", tool.bin()))?;
     let mut cmd = match runner {
         Runner::Native(p) => {
             let mut c = tokio::process::Command::new(p);

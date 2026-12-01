@@ -37,9 +37,9 @@ impl Env {
     /// EmuDeck's settings file.
     fn emudeck_settings(&self) -> Option<PathBuf> {
         let candidates = if self.windows {
-            vec![self.config.join("EmuDeck/settings.ps1")]
+            vec![sub(&self.config, "EmuDeck/settings.ps1")]
         } else {
-            vec![self.home.join("emudeck/settings.sh"), self.config.join("EmuDeck/settings.sh")]
+            vec![sub(&self.home, "emudeck/settings.sh"), sub(&self.config, "EmuDeck/settings.sh")]
         };
         candidates.into_iter().find(|p| p.is_file())
     }
@@ -50,6 +50,12 @@ impl Env {
             None => PathBuf::from(s.replace("$HOME", &self.home.to_string_lossy())),
         }
     }
+}
+
+/// `base` joined with `rel` ("a/b/c") a part at a time, so the separators are all the
+/// system's (no `C:\\Users\\x\\AppData/EmuDeck/Emulators` on Windows).
+pub fn sub(base: &Path, rel: &str) -> PathBuf {
+    rel.split('/').fold(base.to_path_buf(), |p, part| p.join(part))
 }
 
 pub struct Detected {
@@ -79,23 +85,26 @@ pub fn retrodeck(roms_dir: &Path, home: Option<&Path>) -> TextureDirs {
     let root = roms_dir.parent().unwrap_or(roms_dir).join("texture_packs");
     TextureDirs {
         setup: Some(RETRODECK.into()),
-        dolphin: Some(root.join("Dolphin/Textures")),
-        n64: Some(root.join("retroarch-core/Mupen64Plus/hires_texture")),
-        n64_cache: Some(root.join("retroarch-core/Mupen64Plus/cache")),
+        dolphin: Some(sub(&root, "Dolphin/Textures")),
+        n64: Some(sub(&root, "retroarch-core/Mupen64Plus/hires_texture")),
+        n64_cache: Some(sub(&root, "retroarch-core/Mupen64Plus/cache")),
         dolphin_off: Some(root.join("romgetter")),
         n64_off: Some(root.join("romgetter")),
-        retroarch_options: home.map(|h| h.join(".var/app/net.retrodeck.retrodeck/config/retroarch/retroarch-core-options.cfg")),
+        retroarch_options: home.map(|h| sub(h, ".var/app/net.retrodeck.retrodeck/config/retroarch/retroarch-core-options.cfg")),
     }
 }
 
 /// EmuDeck's folders, for an `Emulation` folder (the one holding roms/, bios/, tools/).
 fn emudeck(emulation: &Path, env: &Env) -> TextureDirs {
     let (dolphin, retroarch) = if env.windows {
-        let emus = env.config.join("EmuDeck/Emulators");
-        (emus.join("Dolphin-x64/User/Load/Textures"), emus.join("RetroArch"))
+        let emus = sub(&env.config, "EmuDeck/Emulators");
+        (sub(&emus, "Dolphin-x64/User/Load/Textures"), emus.join("RetroArch"))
     } else {
-        let flatpak = env.home.join(".var/app");
-        (flatpak.join("org.DolphinEmu.dolphin-emu/data/dolphin-emu/Load/Textures"), flatpak.join("org.libretro.RetroArch/config/retroarch"))
+        let flatpak = sub(&env.home, ".var/app");
+        (
+            sub(&flatpak, "org.DolphinEmu.dolphin-emu/data/dolphin-emu/Load/Textures"),
+            sub(&flatpak, "org.libretro.RetroArch/config/retroarch"),
+        )
     };
     let system = retroarch_system_dir(&retroarch.join("retroarch.cfg"), env).unwrap_or_else(|| emulation.join("bios"));
     let mupen = system.join("Mupen64plus");
@@ -122,7 +131,7 @@ pub fn detect(roms_dir: &Path, env: &Env) -> Detected {
     let roms = switch.as_deref().unwrap_or(roms_dir);
     let emulation = roms.parent().unwrap_or(roms).to_path_buf();
     let is_emudeck =
-        switch.is_some() || emudeck_roms.as_deref().is_some_and(|r| same(r, roms_dir)) || emulation.join("tools/launchers").is_dir();
+        switch.is_some() || emudeck_roms.as_deref().is_some_and(|r| same(r, roms_dir)) || sub(&emulation, "tools/launchers").is_dir();
     if is_emudeck {
         Detected { setup: EMUDECK, textures: emudeck(&emulation, env), roms_dir: switch }
     } else {

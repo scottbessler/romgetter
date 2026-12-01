@@ -385,10 +385,13 @@ fn restart() -> Result<()> {
         use std::os::unix::process::CommandExt;
         Err(anyhow::Error::from(cmd.exec()).context("restarting romgetter"))
     }
+    // No exec on Windows: run the new one in this console and leave when it does, so the
+    // prompt doesn't come back under it.
     #[cfg(not(unix))]
     {
-        cmd.spawn()?;
-        Ok(())
+        use anyhow::Context as _;
+        let status = cmd.status().context("restarting romgetter")?;
+        std::process::exit(status.code().unwrap_or(1));
     }
 }
 

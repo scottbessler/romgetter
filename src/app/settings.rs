@@ -207,7 +207,7 @@ pub fn tilde(p: &Path) -> String {
 /// A typed path: `~` expands to the home folder.
 fn expand(s: &str) -> PathBuf {
     match (s.strip_prefix('~'), home()) {
-        (Some(rest), Some(h)) if rest.is_empty() || rest.starts_with('/') => h.join(rest.trim_start_matches('/')),
+        (Some(rest), Some(h)) if rest.is_empty() || rest.starts_with(['/', '\\']) => h.join(rest.trim_start_matches(['/', '\\'])),
         _ => PathBuf::from(s),
     }
 }

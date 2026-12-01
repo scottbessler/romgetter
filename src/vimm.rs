@@ -150,6 +150,9 @@ pub fn open_in_browser(url: &str, custom: Option<&str>) -> Result<String> {
     }
     if cfg!(target_os = "macos") {
         candidates.push(vec!["open".into()]);
+    } else if cfg!(windows) {
+        // the default browser; unlike `cmd /c start`, an `&` in the URL is safe here
+        candidates.push(vec!["rundll32".into(), "url.dll,FileProtocolHandler".into()]);
     } else {
         for app in ["org.mozilla.firefox", "com.google.Chrome", "org.chromium.Chromium"] {
             if flatpak_has(app) {
