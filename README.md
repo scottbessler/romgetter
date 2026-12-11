@@ -80,7 +80,7 @@ Your library is stored as `library.json` next to the config on macOS, or in `~/.
 
 ### archive.org login (restricted sets)
 
-Some archive.org sets are "restricted": only a logged-in account can download their files (e.g. the Redump Xbox 360 set `microsoft_xbox360_a_part1` … `_z`). Log in once on the Config tab (archive.org → email, then password), or from a shell:
+Some archive.org sets are "restricted": only a logged-in account can download their files (e.g. the Redump Xbox 360 set `microsoft_xbox360_a_part1` … `_z` and the original Xbox set `microsoft_xbox_a` … `_z`). Log in once on the Config tab (archive.org → email, then password), or from a shell:
 
 ```sh
 romgetter archive-login you@example.com   # asks for the password (not echoed)
@@ -177,7 +177,7 @@ If nothing matches, the game shows `?`. Pick a system with `S` (or the System li
 - Real-Debrid allows 250 API requests a minute. romgetter spaces its requests (about 3 a second), backs off on `429`, polls all games with one listing request, and sets up one game at a time.
 - **Real-Debrid** (optional, `real_debrid_api_key`): Minerva games TorBox can't deliver go to Real-Debrid instead, which can download one file out of a huge folder torrent. Each game gets its own RD torrent with only that file selected; romgetter reuses one already on your RD account. With a Real-Debrid key, search shows every Minerva game again. RD downloads uncached files from Minerva's peers, so speed depends on who is seeding that folder (0 seeders means it waits). The badge shows `RD downloading · N seeders`, then `☁ ready … on Real-Debrid`; Enter downloads it, then PS3/Xbox 360 unzip and the PS3 disc key work as usual.
 - PS3 ISOs that are already decrypted (common in non-Redump uploads, e.g. `Name [BLUS30943].iso`) need no key; romgetter checks `EBOOT.BIN` and skips the key step. For an encrypted ISO without its Redump name, the key is matched by title and the serial's region, and only when exactly one key fits.
-- PS3 Redump dumps are encrypted ISOs, zipped. After a PS3 download romgetter unzips the ISO (deleting the zip) and fetches its disc key from Minerva's Redump "Disc Keys" torrents via TorBox, saving `roms/ps3/<Game>.iso` + `<Game>.dkey`. Current RPCS3 loads the encrypted ISO directly when the key sits next to it. If the key step fails, the ISO stays and `Enter` retries just the key. Unzipping briefly needs room for both the zip and the ISO.
+- PS3 Redump dumps are encrypted ISOs, zipped. After a PS3 download romgetter unzips the ISO (deleting the zip) and fetches its disc key from [aldostools' key table](http://ps3.aldostools.org/dkey.html) (matched by Redump name, or by the serial in the name), falling back to Minerva's Redump "Disc Keys" torrents via TorBox, saving `roms/ps3/<Game>.iso` + `<Game>.dkey`. Current RPCS3 loads the encrypted ISO directly when the key sits next to it. If the key step fails, the ISO stays and `Enter` retries just the key. Unzipping briefly needs room for both the zip and the ISO.
 - archive.org items flagged `access-restricted-item` need a logged-in account and are skipped.
 - TorBox web downloads are rate-limited (about 60 per hour per token).
 - Removing a game (`x`) leaves its local files and the TorBox copy alone. `X` deletes a game's files from the roms folder: the game, its tracks, a PS3 `.dkey`, and any leftover `.part`. Press it twice to confirm; any other key cancels. A downloaded game stays in the library so Enter can download it again, and a game found by the roms-folder scan is removed from the library.

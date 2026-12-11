@@ -8,8 +8,48 @@ pub fn default_sets() -> Vec<(String, &'static str)> {
         out.extend((1..=*parts).map(|n| (fmt.replace("{n}", &n.to_string()), *sys)));
     }
     out.extend(XBOX360_REDUMP.iter().map(|s| (format!("microsoft_xbox360_{s}"), "xbox360")));
+    out.extend(XBOX_REDUMP.iter().map(|s| (format!("microsoft_xbox_{s}"), "xbox")));
     out
 }
+
+/// Redump original Xbox split by first letter (`microsoft_xbox_<suffix>`), same uploader
+/// as the Xbox 360 series. Also restricted: they need `romgetter archive-login`.
+const XBOX_REDUMP: &[&str] = &[
+    "numberssymbols",
+    "a",
+    "b",
+    "c_part1",
+    "c_part2",
+    "d_part1",
+    "d_part2",
+    "e",
+    "f",
+    "g",
+    "h",
+    "i",
+    "j",
+    "k",
+    "l",
+    "m_part1",
+    "m_part2",
+    "n_part1",
+    "n_part2",
+    "o_part1",
+    "o_part2",
+    "p",
+    "q",
+    "r",
+    "s_part1",
+    "s_part2",
+    "t_part1",
+    "t_part2",
+    "u",
+    "v",
+    "w",
+    "x",
+    "y",
+    "z",
+];
 
 /// Redump Xbox 360 split by first letter (`microsoft_xbox360_<suffix>`, ~30 TB). These
 /// are restricted: they only show up after `romgetter archive-login`.

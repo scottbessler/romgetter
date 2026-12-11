@@ -1,9 +1,9 @@
 //! PS3 post-processing. Redump PS3 dumps are encrypted ISOs, zipped. RPCS3 can't read a
 //! zip, but it loads an encrypted ISO when the disc key sits next to it
 //! (`roms/ps3/Game.iso` + `roms/ps3/Game.dkey`, the layout RetroDECK documents).
-//! So after a PS3 download we unzip the ISO and fetch its key from Minerva's
-//! "Disc Keys TXT" folder (one tiny zip per game, same name as the game's zip),
-//! which comes through TorBox like everything else.
+//! So after a PS3 download we unzip the ISO and fetch its key: from aldostools' key table
+//! (ps3.aldostools.org/dkey.html), else from Minerva's "Disc Keys TXT" folder (one tiny
+//! zip per game, same name as the game's zip), which comes through TorBox.
 
 use crate::jobs::{Ctx, LocalState};
 use crate::library::Game;
@@ -592,9 +592,113 @@ async fn trim_xbox_iso(rel: &str, ctx: &Ctx, send: &impl Fn(LocalState)) -> Resu
     }
 }
 
-/// The disc key (32 hex chars) for a Redump PS3 game, e.g. "God of War III (USA)".
+/// The disc key (32 hex chars) for a Redump PS3 game, e.g. "God of War III (USA)":
+/// from aldostools' key table first (one page, no TorBox needed), else from Minerva.
 async fn fetch_key(ctx: &Ctx, stem: &str) -> Result<String> {
-    let tb = ctx.torbox.as_ref().ok_or_else(|| anyhow!("PS3 disc keys come through TorBox; no API key configured"))?;
+    let aldo = match aldos_keys(&ctx.http).await {
+        Ok(table) => match aldos_key_for(stem, &table) {
+            Ok(Some(k)) => return Ok(k),
+            Ok(None) => None,
+            Err(e) => Some(e),
+        },
+        Err(e) => Some(e.context("reading aldostools' disc key table")),
+    };
+    match fetch_minerva_key(ctx, stem).await {
+        Ok(k) => Ok(k),
+        Err(e) => match aldo {
+            Some(a) => Err(e.context(format!("aldostools: {a:#}"))),
+            None => Err(e),
+        },
+    }
+}
+
+/// aldostools' PS3 disc key table: one HTML page listing every Redump dump it knows
+/// (serial, "<Redump name>.iso", size, CRC32, MD5, key). Its HTTPS certificate is
+/// self-signed, so it's read over plain HTTP; a wrong key would only fail to decrypt.
+const ALDOS_KEYS_URL: &str = "http://ps3.aldostools.org/dkey.html";
+
+/// One row of aldostools' table.
+#[derive(Debug, Clone, PartialEq)]
+struct AldosKey {
+    serial: String,
+    /// Redump name with ".zip" in place of ".iso", to match like Minerva's key files.
+    name: String,
+    key: String,
+}
+
+/// The table, fetched once per run.
+async fn aldos_keys(http: &reqwest::Client) -> Result<Arc<Vec<AldosKey>>> {
+    static TABLE: tokio::sync::OnceCell<Arc<Vec<AldosKey>>> = tokio::sync::OnceCell::const_new();
+    TABLE
+        .get_or_try_init(|| async {
+            let html = http.get(ALDOS_KEYS_URL).send().await?.error_for_status()?.text().await?;
+            let rows = parse_aldos(&html);
+            if rows.is_empty() {
+                bail!("no keys found on the page");
+            }
+            Ok(Arc::new(rows))
+        })
+        .await
+        .cloned()
+}
+
+fn parse_aldos(html: &str) -> Vec<AldosKey> {
+    let unescape = |s: &str| s.replace("&#39;", "'").replace("&quot;", "\"").replace("&amp;", "&");
+    let strip_tags = |s: &str| {
+        let mut out = String::new();
+        let mut in_tag = false;
+        for c in s.chars() {
+            match c {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                _ if !in_tag => out.push(c),
+                _ => {}
+            }
+        }
+        out.trim().to_string()
+    };
+    let mut out = Vec::new();
+    for row in html.split("<TR>").skip(1) {
+        let row = row.split("</TR>").next().unwrap_or(row);
+        let cells: Vec<String> = row.split("<TD>").skip(1).map(|c| unescape(&strip_tags(c))).collect();
+        let [serial, title, .., key] = cells.as_slice() else { continue };
+        let key = key.to_uppercase();
+        if key.len() != 32 || !key.chars().all(|c| c.is_ascii_hexdigit()) || title.is_empty() {
+            continue;
+        }
+        let stem = title.strip_suffix(".iso").or_else(|| title.strip_suffix(".ISO")).unwrap_or(title);
+        out.push(AldosKey { serial: serial.to_uppercase(), name: format!("{stem}.zip"), key });
+    }
+    out
+}
+
+/// The key for a game in aldostools' table: by Redump name (as for Minerva's files),
+/// else by the serial in the name when only one dump has it.
+fn aldos_key_for(stem: &str, table: &[AldosKey]) -> Result<Option<String>> {
+    let names: Vec<&str> = table.iter().map(|k| k.name.as_str()).collect();
+    if let Some(name) = key_file_for(stem, &names)? {
+        return Ok(table.iter().find(|k| k.name == name).map(|k| k.key.clone()));
+    }
+    let Some(serial) = serial_of(stem) else { return Ok(None) };
+    let hits: Vec<&AldosKey> = table.iter().filter(|k| k.serial == serial).collect();
+    Ok(match hits.as_slice() {
+        [one] => Some(one.key.clone()),
+        _ => None,
+    })
+}
+
+/// A PS3 serial in a name ("[BLUS30943]" or "BLUS-30943" → "BLUS30943").
+fn serial_of(name: &str) -> Option<String> {
+    let up = name.to_uppercase().replace('-', "");
+    up.split(|c: char| !c.is_ascii_alphanumeric())
+        .find(|w| w.len() == 9 && w[..4].chars().all(|c| c.is_ascii_alphabetic()) && w[4..].chars().all(|c| c.is_ascii_digit()))
+        .map(str::to_string)
+}
+
+/// The disc key for a game from Minerva's key torrents, through TorBox.
+async fn fetch_minerva_key(ctx: &Ctx, stem: &str) -> Result<String> {
+    let tb =
+        ctx.torbox.as_ref().ok_or_else(|| anyhow!("no disc key on aldostools, and Minerva's keys need TorBox (no API key configured)"))?;
     let mut want = String::new();
     let mut folders = Vec::new();
     for name in KEYS_FOLDERS {
@@ -994,6 +1098,38 @@ mod tests {
         assert_eq!(got("X-Com Enemy Unknown [BLES01724]").unwrap().as_deref(), Some("XCOM - Enemy Unknown (Europe) (En,Fr,De,Es,It).zip"));
         assert!(got("Batman Arkham City [BLUS30607]").is_err(), "two USA versions: ambiguous");
         assert_eq!(got("Some Other Game [BLUS99999]").unwrap(), None);
+    }
+
+    #[test]
+    fn reads_aldostools_keys() {
+        let html = r#"<table><tbody>
+<TR><TD><a title="BLUS-30289 v1.01 Eng/Fre" href="30700">BLUS30289</a><TD>007 - Blood Stone (USA) (En,Fr).iso<TD>6,782,713,856<TD>2e390393<TD>547293acfad033fdfcf8a533a608eeb1<TD>EDCCF3B4617BDDC5F4F33E26D98031AC</TR>
+<TR><TD><a href="1">BLES00705</a><TD>Darksiders (Europe) (En,Fr,De,Es,It)<TD>20,331,167,744<TD>88671dcd<TD>fbe5<TD>926c60c90dacbb5f864158264024c915</TR>
+<TR><TD><a href="2">BLUS30943</a><TD>XCOM - Enemy Unknown (USA).iso<TD>1<TD>2<TD>3<TD>not a key</TR>
+</tbody></table>"#;
+        let t = parse_aldos(html);
+        assert_eq!(t.len(), 2);
+        assert_eq!(
+            t[1],
+            AldosKey {
+                serial: "BLES00705".into(),
+                name: "Darksiders (Europe) (En,Fr,De,Es,It).zip".into(),
+                key: "926C60C90DACBB5F864158264024C915".into()
+            }
+        );
+        let got = |stem: &str| aldos_key_for(stem, &t).unwrap();
+        assert_eq!(got("007 - Blood Stone (USA) (En,Fr)").as_deref(), Some("EDCCF3B4617BDDC5F4F33E26D98031AC"));
+        assert_eq!(got("Darksiders [BLES00705]").as_deref(), Some("926C60C90DACBB5F864158264024C915"));
+        assert_eq!(got("Some Rip BLUS-30289").as_deref(), Some("EDCCF3B4617BDDC5F4F33E26D98031AC"));
+        assert_eq!(got("Unknown Game (USA)"), None);
+    }
+
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn aldostools_live() {
+        let t = aldos_keys(&reqwest::Client::new()).await.unwrap();
+        assert!(t.len() > 4000, "{} keys", t.len());
+        assert_eq!(aldos_key_for("007 - Blood Stone (USA) (En,Fr)", &t).unwrap().as_deref(), Some("EDCCF3B4617BDDC5F4F33E26D98031AC"));
     }
 
     #[test]
